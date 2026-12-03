@@ -1,0 +1,12 @@
+name: Probe X
+on:
+  push:
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: claims
+        run: echo "baseline"

